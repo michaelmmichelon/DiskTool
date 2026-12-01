@@ -1,5 +1,5 @@
 ﻿<#
-    DiskTool 2.9 - Verificação de saúde e formatação/zeragem de discos (NVMe, SSD e HDD)
+    DiskTool 3.0 - Verificação de saúde e formatação/zeragem de discos (NVMe, SSD e HDD)
 
     Uso:
       - DiskTool.exe ou "Iniciar DiskTool.bat" (pedem permissão de administrador).
@@ -13,7 +13,7 @@
 param([switch]$ListOnly, [switch]$Monitor, [string]$AppDir, [string]$AppExe)
 
 $ErrorActionPreference = 'Stop'
-$AppVersion = '2.9'
+$AppVersion = '3.0'
 $ScriptDir  = Split-Path -Parent $PSCommandPath
 if ($AppDir) { $ScriptDir = $AppDir }   # quando iniciado pelo DiskTool.exe: pasta do .exe
 $LogFile  = Join-Path $ScriptDir 'DiskTool.log'
@@ -1890,8 +1890,8 @@ $form = New-Object Windows.Forms.Form
 $form.SuspendLayout()
 $form.AutoScaleDimensions = New-Object Drawing.SizeF(96, 96)
 $form.AutoScaleMode = 'Dpi'
-$form.Text = "DiskTool $AppVersion - Saúde e Formatação de Discos (NVMe / SSD / HDD)"
-$form.ClientSize = New-Object Drawing.Size(1180, 860)
+$form.Text = "DiskTool $AppVersion"
+$form.ClientSize = New-Object Drawing.Size(1190, 820)
 $form.MinimumSize = New-Object Drawing.Size(1000, 700)
 $form.StartPosition = 'CenterScreen'
 $form.Font = $fontUI
@@ -1907,173 +1907,207 @@ function New-Label($parent, $t, $x, $y) {
     $parent.Controls.Add($l); return $l
 }
 
-# Lista de discos
-$lv = New-Object Windows.Forms.ListView
-$lv.View = 'Details'; $lv.FullRowSelect = $true; $lv.MultiSelect = $true; $lv.HideSelection = $false; $lv.GridLines = $true
-$lv.Location = New-Object Drawing.Point(10, 10); $lv.Size = New-Object Drawing.Size(1160, 200)
-$lv.Anchor = 'Top, Left, Right'
-foreach ($c in @(@('Disco', 45), @('Modelo', 200), @('Tipo', 50), @('Interface', 62), @('Capacidade', 75), @('Saúde', 92),
-                 @('Temp.', 50), @('Desgaste', 62), @('Horas ligado', 78), @('Realoc./Pend.', 85), @('Gravado / TBW', 95),
-                 @('Letras', 60), @('BitLocker', 65), @('Protegido', 200))) {
-    [void]$lv.Columns.Add($c[0], (S $c[1]))
-}
-$form.Controls.Add($lv)
+# ----- Barra de ações (o essencial à vista; o resto em menus)
+$btnDiag    = New-Button $form '✔  Diagnóstico completo' 10 10 190 34
+$btnDiag.Font = New-Object Drawing.Font($fontUI, [Drawing.FontStyle]::Bold)
+$btnDiag.Name = 'keep'; $btnDiag.FlatStyle = 'Flat'; $btnDiag.FlatAppearance.BorderSize = 0
+$btnDiag.BackColor = [Drawing.Color]::FromArgb(37, 99, 235); $btnDiag.ForeColor = 'White'
+$btnSmart   = New-Button $form 'Saúde detalhada' 208 10 130 34
+$btnSelf    = New-Button $form 'Testes  ▾' 344 10 100 34
+$btnExport  = New-Button $form 'Relatórios  ▾' 450 10 115 34
+$btnErase   = New-Button $form 'Apagar / formatar…' 571 10 150 34
+$btnRefresh = New-Button $form '⟳  Atualizar' 960 10 100 34
+$btnRefresh.Anchor = 'Top, Right'
+$btnConfig  = New-Button $form '⚙  Configurações' 1066 10 114 34
+$btnConfig.Anchor = 'Top, Right'
 
-$btnRefresh = New-Button $form 'Atualizar lista' 10 218 95
-$btnDiag    = New-Button $form '✔ Diagnóstico completo' 110 218 160
-$btnDiag.Font = New-Object Drawing.Font($btnDiag.Font, [Drawing.FontStyle]::Bold)
-$btnSmart   = New-Button $form 'Saúde detalhada' 275 218 115
-$btnFull    = New-Button $form 'Teste de leitura completo' 395 218 155
-$btnSample  = New-Button $form 'Teste rápido (amostragem)' 555 218 160
-$btnSelf    = New-Button $form 'Mais testes ▾' 720 218 100
-$btnExport  = New-Button $form 'Relatórios ▾' 825 218 100
+$cmsSelf = New-Object Windows.Forms.ContextMenuStrip
+$btnSample = $cmsSelf.Items.Add('Teste rápido de leitura  (amostragem - poucos minutos)')
+$btnFull   = $cmsSelf.Items.Add('Teste de leitura completo  (o disco inteiro - pode levar horas)')
+[void]$cmsSelf.Items.Add((New-Object Windows.Forms.ToolStripSeparator))
+$miShort = $cmsSelf.Items.Add('Autoteste SMART curto  (cerca de 2 minutos)')
+$miLong  = $cmsSelf.Items.Add('Autoteste SMART longo  (varre o disco inteiro - pode levar horas em HDD)')
+[void]$cmsSelf.Items.Add((New-Object Windows.Forms.ToolStripSeparator))
+$miBench = $cmsSelf.Items.Add('Benchmark de velocidade  (arquivo temporário de 1 GB - não apaga dados)')
+[void]$cmsSelf.Items.Add((New-Object Windows.Forms.ToolStripSeparator))
+$btnRepair = $cmsSelf.Items.Add('Reparar setores ilegíveis (HDD)  - selecione antes o teste de leitura na lista de operações')
+$miFake  = $cmsSelf.Items.Add('Teste de capacidade real - pendrive/cartão falsificado  (APAGA o disco)')
+
 $cmsRep = New-Object Windows.Forms.ContextMenuStrip
 $miLaudo  = $cmsRep.Items.Add('Laudo técnico do disco selecionado (PDF, para o cliente)')
 $miExport = $cmsRep.Items.Add('Relatório completo de todos os discos (TXT)')
 [void]$cmsRep.Items.Add((New-Object Windows.Forms.ToolStripSeparator))
 $miLaudos = $cmsRep.Items.Add('Abrir pasta de laudos')
 $miLaudoCsv = $cmsRep.Items.Add('Abrir registro de laudos (planilha - todos os discos já diagnosticados)')
-$btnConfig  = New-Button $form 'Configurações' 930 218 100
-$lblSmart = New-Label $form '' 1040 225
-$lblSmart.Anchor = 'Top, Left'
-$cmsSelf = New-Object Windows.Forms.ContextMenuStrip
-$miShort = $cmsSelf.Items.Add('Autoteste SMART curto  (cerca de 2 minutos)')
-$miLong  = $cmsSelf.Items.Add('Autoteste SMART longo  (varre o disco inteiro - pode levar horas em HDD)')
-[void]$cmsSelf.Items.Add((New-Object Windows.Forms.ToolStripSeparator))
-$miBench = $cmsSelf.Items.Add('Benchmark de velocidade  (arquivo temporário de 1 GB - não apaga dados)')
-[void]$cmsSelf.Items.Add((New-Object Windows.Forms.ToolStripSeparator))
-$miFake  = $cmsSelf.Items.Add('Teste de capacidade real - pendrive/cartão falsificado  (APAGA o disco)')
+$btnCerts = $cmsRep.Items.Add('Abrir pasta de certificados de apagamento')
 
-# Grupo de formatação
-$grp = New-Object Windows.Forms.GroupBox
-$grp.Text = 'Formatar / Zerar discos selecionados  (APAGA TODOS OS DADOS)'
-$grp.Location = New-Object Drawing.Point(10, 256); $grp.Size = New-Object Drawing.Size(1160, 132)
-$grp.Anchor = 'Top, Left, Right'
-$form.Controls.Add($grp)
+# ----- Lista de discos (só o que importa para decidir; o resto está em "Saúde detalhada")
+$lv = New-Object Windows.Forms.ListView
+$lv.View = 'Details'; $lv.FullRowSelect = $true; $lv.MultiSelect = $true; $lv.HideSelection = $false; $lv.GridLines = $false
+$lv.Location = New-Object Drawing.Point(10, 54); $lv.Size = New-Object Drawing.Size(1170, 196)
+$lv.Anchor = 'Top, Left, Right'
+foreach ($c in @(@('Disco', 48), @('Modelo', 260), @('Tipo', 95), @('Capacidade', 85), @('Saúde', 120),
+                 @('Temp.', 60), @('Gravado / TBW', 120), @('Unidades', 75), @('Observação', 250))) {
+    [void]$lv.Columns.Add($c[0], (S $c[1]))
+}
+$form.Controls.Add($lv)
 
-$rbQuick = New-Object Windows.Forms.RadioButton
-$rbQuick.Text = 'Rápido: apaga partições + formata + TRIM  (uso normal em SSD / NVMe)'
-$rbQuick.Location = New-Object Drawing.Point(15, 20); $rbQuick.AutoSize = $true; $rbQuick.Checked = $true
-$rbZero = New-Object Windows.Forms.RadioButton
-$rbZero.Text = 'Completo: sobrescreve TODO o disco com zeros  (recomendado para HDD)'
-$rbZero.Location = New-Object Drawing.Point(15, 43); $rbZero.AutoSize = $true
-$rbSecure = New-Object Windows.Forms.RadioButton
-$rbSecure.Text = 'Apagamento seguro pelo controlador  (NVMe / SSD - experimental, depende do disco/driver)'
-$rbSecure.Location = New-Object Drawing.Point(15, 66); $rbSecure.AutoSize = $true
-$grp.Controls.AddRange(@($rbQuick, $rbZero, $rbSecure))
-
-$chkVerify = New-Object Windows.Forms.CheckBox
-$chkVerify.Text = 'Verificar após apagar'; $chkVerify.Checked = $true; $chkVerify.AutoSize = $true
-$chkVerify.Location = New-Object Drawing.Point(620, 43)
-$chkCert = New-Object Windows.Forms.CheckBox
-$chkCert.Text = 'Gerar certificado'; $chkCert.Checked = $true; $chkCert.AutoSize = $true
-$chkCert.Location = New-Object Drawing.Point(620, 66)
-$grp.Controls.AddRange(@($chkVerify, $chkCert))
-[void](New-Label $grp 'Cliente:' 790 22)
+# ----- Atendimento: vale para diagnóstico, laudo, modo bancada e certificado de apagamento
+[void](New-Label $form 'Cliente:' 10 263)
 $tbCliente = New-Object Windows.Forms.TextBox
-$tbCliente.Location = New-Object Drawing.Point(845, 19); $tbCliente.Width = 125
-[void](New-Label $grp 'Nº OS:' 790 49)
+$tbCliente.Location = New-Object Drawing.Point(62, 260); $tbCliente.Width = 180
+[void](New-Label $form 'Nº OS:' 256 263)
 $tbOS = New-Object Windows.Forms.TextBox
-$tbOS.Location = New-Object Drawing.Point(845, 46); $tbOS.Width = 125
-$grp.Controls.AddRange(@($tbCliente, $tbOS))
-$chkThermal = New-Object Windows.Forms.CheckBox
-$chkThermal.Text = 'Pausar se esquentar'; $chkThermal.Checked = $true; $chkThermal.AutoSize = $true
-$chkThermal.Location = New-Object Drawing.Point(790, 99)
-$grp.Controls.Add($chkThermal)
-$tipThermal = New-Object Windows.Forms.ToolTip
-$tipThermal.SetToolTip($chkThermal, 'Pausa testes, zeragem e benchmark se o disco passar de 55 °C (HDD), 70 °C (SSD) ou 78 °C (NVMe) e retoma ao esfriar.')
-
-[void](New-Label $grp 'Tabela:' 15 100)
-$cbStyle = New-Object Windows.Forms.ComboBox
-$cbStyle.DropDownStyle = 'DropDownList'; [void]$cbStyle.Items.AddRange(@('GPT', 'MBR')); $cbStyle.SelectedIndex = 0
-$cbStyle.Location = New-Object Drawing.Point(65, 97); $cbStyle.Width = 70
-[void](New-Label $grp 'Sistema de arquivos:' 150 100)
-$cbFs = New-Object Windows.Forms.ComboBox
-$cbFs.DropDownStyle = 'DropDownList'; [void]$cbFs.Items.AddRange(@('NTFS', 'exFAT', 'FAT32')); $cbFs.SelectedIndex = 0
-$cbFs.Location = New-Object Drawing.Point(275, 97); $cbFs.Width = 80
-[void](New-Label $grp 'Rótulo:' 370 100)
-$tbLabel = New-Object Windows.Forms.TextBox
-$tbLabel.Text = 'Disco'; $tbLabel.Location = New-Object Drawing.Point(420, 97); $tbLabel.Width = 150
-$chkFormat = New-Object Windows.Forms.CheckBox
-$chkFormat.Text = 'Formatar ao final'; $chkFormat.Checked = $true; $chkFormat.AutoSize = $true
-$chkFormat.Location = New-Object Drawing.Point(620, 99)
-$grp.Controls.AddRange(@($cbStyle, $cbFs, $tbLabel, $chkFormat))
-
-$btnWipe = New-Object Windows.Forms.Button
-$btnWipe.Text = 'EXECUTAR'; $btnWipe.Size = New-Object Drawing.Size(160, 56)
-$btnWipe.Location = New-Object Drawing.Point(985, 40); $btnWipe.Anchor = 'Top, Right'
-$btnWipe.BackColor = [Drawing.Color]::FromArgb(200, 40, 40); $btnWipe.ForeColor = 'White'
-$btnWipe.FlatStyle = 'Flat'; $btnWipe.Font = New-Object Drawing.Font('Segoe UI', 10, [Drawing.FontStyle]::Bold)
-$btnWipe.Name = 'keep'
-$grp.Controls.Add($btnWipe)
-
-# Lista de operações (várias em paralelo)
-[void](New-Label $form 'Operações em andamento / concluídas:' 10 396)
+$tbOS.Location = New-Object Drawing.Point(302, 260); $tbOS.Width = 110
+$form.Controls.AddRange(@($tbCliente, $tbOS))
 $chkBench = New-Object Windows.Forms.CheckBox
-$chkBench.Text = 'Modo bancada: diagnosticar automaticamente cada disco que for conectado'
-$chkBench.AutoSize = $true; $chkBench.Location = New-Object Drawing.Point(260, 394); $chkBench.Checked = [bool]$Settings.Bancada
+$chkBench.Text = 'Modo bancada'
+$chkBench.AutoSize = $true; $chkBench.Location = New-Object Drawing.Point(440, 262); $chkBench.Checked = [bool]$Settings.Bancada
 $form.Controls.Add($chkBench)
-$lnkUpdate = New-Object Windows.Forms.LinkLabel
-$lnkUpdate.AutoSize = $true; $lnkUpdate.Location = New-Object Drawing.Point(730, 396); $lnkUpdate.Anchor = 'Top, Right'
-$lnkUpdate.Visible = $false; $lnkUpdate.Font = New-Object Drawing.Font('Segoe UI', 9, [Drawing.FontStyle]::Bold)
-$lnkUpdate.Name = 'keep'
-$form.Controls.Add($lnkUpdate)
 $tipBench = New-Object Windows.Forms.ToolTip
 $tipBench.SetToolTip($chkBench, ("Ao conectar um disco (USB, dock, SATA hot-swap), o DiskTool roda o Diagnóstico completo sozinho e salva o laudo em PDF.`r`n" +
     "Só lê o disco - nada é apagado. Discos do sistema e os que já estavam conectados não são testados. Cliente/OS preenchidos vão para o laudo."))
+$chkThermal = New-Object Windows.Forms.CheckBox
+$chkThermal.Text = 'Pausar se esquentar'; $chkThermal.Checked = $true; $chkThermal.AutoSize = $true
+$chkThermal.Location = New-Object Drawing.Point(565, 262)
+$form.Controls.Add($chkThermal)
+$tipThermal = New-Object Windows.Forms.ToolTip
+$tipThermal.SetToolTip($chkThermal, 'Pausa testes, zeragem e benchmark se o disco passar de 55 °C (HDD), 70 °C (SSD) ou 78 °C (NVMe) e retoma ao esfriar.')
+$tipCli = New-Object Windows.Forms.ToolTip
+$tipCli.SetToolTip($tbCliente, 'Sai no laudo técnico e no certificado de apagamento.')
+
+# ----- Operações (várias em paralelo)
+[void](New-Label $form 'Operações' 10 300)
+$btnCancel = New-Button $form 'Cancelar selecionada' 904 294 140 26
+$btnCancel.Anchor = 'Top, Right'
+$btnClearOps = New-Button $form 'Limpar concluídas' 1050 294 130 26
+$btnClearOps.Anchor = 'Top, Right'
 $lvOps = New-Object Windows.Forms.ListView
-$lvOps.View = 'Details'; $lvOps.FullRowSelect = $true; $lvOps.MultiSelect = $false; $lvOps.HideSelection = $false; $lvOps.GridLines = $true
-$lvOps.Location = New-Object Drawing.Point(10, 414); $lvOps.Size = New-Object Drawing.Size(1010, 126)
+$lvOps.View = 'Details'; $lvOps.FullRowSelect = $true; $lvOps.MultiSelect = $false; $lvOps.HideSelection = $false; $lvOps.GridLines = $false
+$lvOps.Location = New-Object Drawing.Point(10, 324); $lvOps.Size = New-Object Drawing.Size(1170, 110)
 $lvOps.Anchor = 'Top, Left, Right'
-foreach ($c in @(@('Disco', 45), @('Modelo', 180), @('Operação', 130), @('Etapa', 140), @('Progresso', 70),
-                 @('Velocidade', 80), @('Restante', 70), @('Resultado', 270))) {
+foreach ($c in @(@('Disco', 48), @('Modelo', 200), @('Operação', 150), @('Etapa', 150), @('Progresso', 75),
+                 @('Velocidade', 85), @('Restante', 75), @('Resultado', 350))) {
     [void]$lvOps.Columns.Add($c[0], (S $c[1]))
 }
 $form.Controls.Add($lvOps)
-$btnCancel = New-Button $form 'Cancelar selecionada' 1030 414 140 28
-$btnCancel.Anchor = 'Top, Right'
-$btnRepair = New-Button $form 'Reparar setores (HDD)' 1030 446 140 28
-$btnRepair.Anchor = 'Top, Right'
-$btnCerts = New-Button $form 'Abrir certificados' 1030 478 140 28
-$btnCerts.Anchor = 'Top, Right'
-$btnClearOps = New-Button $form 'Limpar concluídas' 1030 510 140 28
-$btnClearOps.Anchor = 'Top, Right'
 
 $progress = New-Object Windows.Forms.ProgressBar
-$progress.Location = New-Object Drawing.Point(10, 546); $progress.Size = New-Object Drawing.Size(1160, 14)
+$progress.Location = New-Object Drawing.Point(10, 442); $progress.Size = New-Object Drawing.Size(1170, 8)
 $progress.Anchor = 'Top, Left, Right'; $progress.Maximum = 1000
 $form.Controls.Add($progress)
-$lblStatus = New-Label $form 'Pronto.' 10 564
-$lblStatus.AutoSize = $false; $lblStatus.Size = New-Object Drawing.Size(1160, 18); $lblStatus.Anchor = 'Top, Left, Right'
+$lblStatus = New-Label $form 'Pronto.' 10 456
+$lblStatus.AutoSize = $false; $lblStatus.Size = New-Object Drawing.Size(700, 18); $lblStatus.Anchor = 'Top, Left, Right'
+$lblSmart = New-Label $form '' 1080 456
+$lblSmart.Anchor = 'Top, Right'
+$lnkUpdate = New-Object Windows.Forms.LinkLabel
+$lnkUpdate.AutoSize = $true; $lnkUpdate.Location = New-Object Drawing.Point(720, 456); $lnkUpdate.Anchor = 'Top, Right'
+$lnkUpdate.Visible = $false; $lnkUpdate.Font = New-Object Drawing.Font('Segoe UI', 9, [Drawing.FontStyle]::Bold)
+$lnkUpdate.Name = 'keep'
+$form.Controls.Add($lnkUpdate)
 
-# Abas
+# ----- Abas
 $tabs = New-Object Windows.Forms.TabControl
-$tabs.Location = New-Object Drawing.Point(10, 586); $tabs.Size = New-Object Drawing.Size(1160, 264)
+$tabs.Location = New-Object Drawing.Point(10, 480); $tabs.Size = New-Object Drawing.Size(1170, 330)
 $tabs.Anchor = 'Top, Bottom, Left, Right'
-function New-TextTab($title) {
-    $t = New-Object Windows.Forms.TabPage($title)
+function New-TextBoxRO {
     $tb = New-Object Windows.Forms.TextBox
     $tb.Multiline = $true; $tb.ReadOnly = $true; $tb.ScrollBars = 'Both'; $tb.WordWrap = $false
-    $tb.Dock = 'Fill'; $tb.Font = $fontMono; $tb.BackColor = 'White'
-    $t.Controls.Add($tb)
-    return $t
+    $tb.Dock = 'Fill'; $tb.Font = $fontMono; $tb.BackColor = 'White'; $tb.BorderStyle = 'None'
+    # Ao receber o foco (troca de aba) o Windows seleciona todo o texto; desfaz para não ficar tudo azul
+    $tb.Add_GotFocus({ param($s, $e) $box = $s; [void]$box.BeginInvoke([Action]{ $box.Select(0, 0) }.GetNewClosure()) })
+    return $tb
 }
-$tabDet  = New-TextTab 'Detalhes de saúde'
-$tabHist = New-TextTab 'Histórico'
-$tabLog  = New-TextTab 'Log'
-$tabChart = New-Object Windows.Forms.TabPage('Gráfico de velocidade')
+$tabDet = New-Object Windows.Forms.TabPage('Detalhes')
+$txtDet = New-TextBoxRO; $txtDet.WordWrap = $true; $txtDet.ScrollBars = 'Vertical'
+$tabDet.Controls.Add($txtDet)
+# Histórico: gráfico em cima, tabela embaixo
+$tabHist = New-Object Windows.Forms.TabPage('Histórico')
+$splitHist = New-Object Windows.Forms.SplitContainer
+$splitHist.Dock = 'Fill'; $splitHist.Orientation = 'Horizontal'; $splitHist.SplitterWidth = 6
+$picHist = New-Object Windows.Forms.PictureBox
+$picHist.Dock = 'Fill'; $picHist.BackColor = 'White'
+$txtHist = New-TextBoxRO
+$splitHist.Panel1.Controls.Add($picHist); $splitHist.Panel2.Controls.Add($txtHist)
+$tabHist.Controls.Add($splitHist)
+$tabHistChart = $tabHist
+$tabChart = New-Object Windows.Forms.TabPage('Velocidade')
 $pic = New-Object Windows.Forms.PictureBox
 $pic.Dock = 'Fill'; $pic.BackColor = 'White'
 $tabChart.Controls.Add($pic)
-$tabHistChart = New-Object Windows.Forms.TabPage('Gráfico do histórico')
-$picHist = New-Object Windows.Forms.PictureBox
-$picHist.Dock = 'Fill'; $picHist.BackColor = 'White'
-$tabHistChart.Controls.Add($picHist)
+$tabLog = New-Object Windows.Forms.TabPage('Log')
+$txtLog = New-TextBoxRO
+$tabLog.Controls.Add($txtLog)
 $script:HistDisk = $null; $script:HistData = @()
-$txtDet = $tabDet.Controls[0]; $txtHist = $tabHist.Controls[0]; $txtLog = $tabLog.Controls[0]
-$txtDet.WordWrap = $true; $txtDet.ScrollBars = 'Vertical'   # frases longas (motivos, observações) quebram a linha em vez de sumir à direita
-$tabs.TabPages.AddRange(@($tabDet, $tabHist, $tabHistChart, $tabChart, $tabLog))
+$tabs.TabPages.AddRange(@($tabDet, $tabHist, $tabChart, $tabLog))
 $form.Controls.Add($tabs)
+
+# ----- Janela "Apagar / formatar" (fora da tela principal: só aparece quando for usar)
+$wipeForm = New-Object Windows.Forms.Form
+$wipeForm.SuspendLayout()
+$wipeForm.AutoScaleDimensions = New-Object Drawing.SizeF(96, 96); $wipeForm.AutoScaleMode = 'Dpi'
+$wipeForm.Text = 'Apagar / formatar discos'; $wipeForm.ClientSize = New-Object Drawing.Size(760, 330)
+$wipeForm.FormBorderStyle = 'FixedDialog'; $wipeForm.StartPosition = 'CenterParent'; $wipeForm.MaximizeBox = $false; $wipeForm.MinimizeBox = $false
+$wipeForm.Font = $fontUI; $wipeForm.ShowInTaskbar = $false
+$lblWipeHead = New-Object Windows.Forms.Label
+$lblWipeHead.Location = New-Object Drawing.Point(14, 12); $lblWipeHead.Size = New-Object Drawing.Size(732, 58)
+$lblWipeHead.Font = New-Object Drawing.Font($fontUI, [Drawing.FontStyle]::Bold)
+$wipeForm.Controls.Add($lblWipeHead)
+$grp = New-Object Windows.Forms.GroupBox
+$grp.Text = 'Modo'
+$grp.Location = New-Object Drawing.Point(14, 74); $grp.Size = New-Object Drawing.Size(732, 98)
+$wipeForm.Controls.Add($grp)
+$rbQuick = New-Object Windows.Forms.RadioButton
+$rbQuick.Text = 'Rápido: apaga partições + formata + TRIM  (uso normal em SSD / NVMe)'
+$rbQuick.Location = New-Object Drawing.Point(15, 22); $rbQuick.AutoSize = $true; $rbQuick.Checked = $true
+$rbZero = New-Object Windows.Forms.RadioButton
+$rbZero.Text = 'Completo: sobrescreve TODO o disco com zeros  (recomendado para HDD)'
+$rbZero.Location = New-Object Drawing.Point(15, 45); $rbZero.AutoSize = $true
+$rbSecure = New-Object Windows.Forms.RadioButton
+$rbSecure.Text = 'Apagamento seguro pelo controlador  (NVMe / SSD - experimental, depende do disco/driver)'
+$rbSecure.Location = New-Object Drawing.Point(15, 68); $rbSecure.AutoSize = $true
+$grp.Controls.AddRange(@($rbQuick, $rbZero, $rbSecure))
+$grpOpt = New-Object Windows.Forms.GroupBox
+$grpOpt.Text = 'Opções'
+$grpOpt.Location = New-Object Drawing.Point(14, 180); $grpOpt.Size = New-Object Drawing.Size(732, 86)
+$wipeForm.Controls.Add($grpOpt)
+$chkVerify = New-Object Windows.Forms.CheckBox
+$chkVerify.Text = 'Verificar após apagar'; $chkVerify.Checked = $true; $chkVerify.AutoSize = $true
+$chkVerify.Location = New-Object Drawing.Point(15, 24)
+$chkCert = New-Object Windows.Forms.CheckBox
+$chkCert.Text = 'Gerar certificado'; $chkCert.Checked = $true; $chkCert.AutoSize = $true
+$chkCert.Location = New-Object Drawing.Point(200, 24)
+$chkFormat = New-Object Windows.Forms.CheckBox
+$chkFormat.Text = 'Formatar ao final'; $chkFormat.Checked = $true; $chkFormat.AutoSize = $true
+$chkFormat.Location = New-Object Drawing.Point(370, 24)
+[void](New-Label $grpOpt 'Tabela:' 15 56)
+$cbStyle = New-Object Windows.Forms.ComboBox
+$cbStyle.DropDownStyle = 'DropDownList'; [void]$cbStyle.Items.AddRange(@('GPT', 'MBR')); $cbStyle.SelectedIndex = 0
+$cbStyle.Location = New-Object Drawing.Point(65, 53); $cbStyle.Width = 70
+[void](New-Label $grpOpt 'Sistema de arquivos:' 150 56)
+$cbFs = New-Object Windows.Forms.ComboBox
+$cbFs.DropDownStyle = 'DropDownList'; [void]$cbFs.Items.AddRange(@('NTFS', 'exFAT', 'FAT32')); $cbFs.SelectedIndex = 0
+$cbFs.Location = New-Object Drawing.Point(275, 53); $cbFs.Width = 80
+[void](New-Label $grpOpt 'Rótulo:' 370 56)
+$tbLabel = New-Object Windows.Forms.TextBox
+$tbLabel.Text = 'Disco'; $tbLabel.Location = New-Object Drawing.Point(420, 53); $tbLabel.Width = 150
+$grpOpt.Controls.AddRange(@($chkVerify, $chkCert, $chkFormat, $cbStyle, $cbFs, $tbLabel))
+$lblWipeNote = New-Object Windows.Forms.Label
+$lblWipeNote.Text = 'Cliente e Nº OS da tela principal vão para o certificado. Na próxima tela você confirma digitando o código.'
+$lblWipeNote.Location = New-Object Drawing.Point(14, 280); $lblWipeNote.Size = New-Object Drawing.Size(440, 36); $lblWipeNote.ForeColor = 'DimGray'
+$btnWipeCancel = New-Object Windows.Forms.Button
+$btnWipeCancel.Text = 'Cancelar'; $btnWipeCancel.DialogResult = 'Cancel'
+$btnWipeCancel.Location = New-Object Drawing.Point(476, 280); $btnWipeCancel.Size = New-Object Drawing.Size(110, 36)
+$btnWipe = New-Object Windows.Forms.Button
+$btnWipe.Text = 'Continuar…'; $btnWipe.DialogResult = 'OK'
+$btnWipe.Location = New-Object Drawing.Point(596, 280); $btnWipe.Size = New-Object Drawing.Size(150, 36)
+$btnWipe.BackColor = [Drawing.Color]::FromArgb(200, 40, 40); $btnWipe.ForeColor = 'White'
+$btnWipe.FlatStyle = 'Flat'; $btnWipe.FlatAppearance.BorderSize = 0; $btnWipe.Font = New-Object Drawing.Font('Segoe UI', 10, [Drawing.FontStyle]::Bold)
+$btnWipe.Name = 'keep'
+$wipeForm.Controls.AddRange(@($lblWipeNote, $btnWipeCancel, $btnWipe))
+$wipeForm.AcceptButton = $null; $wipeForm.CancelButton = $btnWipeCancel
+$wipeForm.ResumeLayout($false)
+$wipeForm.Add_Load({ param($s, $e) Set-Theme $s })
 
 $timer = New-Object Windows.Forms.Timer
 $timer.Interval = 500
@@ -2135,13 +2169,15 @@ function Update-DiskListCore {
         $script:Disks = @(Get-DiskInventory)
         foreach ($i in $script:Disks) {
             $it = New-Object Windows.Forms.ListViewItem([string]$i.Number)
-            $wearText = ''; if ($null -ne $i.Wear) { $wearText = "$($i.Wear)%" }
-            $rp = ''
-            if ($i.Tipo -eq 'NVMe') { if ($null -ne $i.MediaErrors) { $rp = "mídia: $($i.MediaErrors)" } }
-            elseif ($null -ne $i.Realloc -or $null -ne $i.Pending) { $rp = "$(Show-Value $i.Realloc) / $(Show-Value $i.Pending)" }
             $tbw = ''; if ($null -ne $i.TBW) { $tbw = "$(Format-TB $i.TBW)"; if ($i.RatedTBW) { $tbw = "$(Format-TB $i.TBW -NoUnit) / $(Format-TB $i.RatedTBW)" } }
-            foreach ($v in @($i.Model, $i.Tipo, $i.Bus, (Format-Size $i.Size), (Format-HealthLabel $i), (Show-Value $i.Temp ' °C'), $wearText,
-                             (Show-Value $i.PowerOnHours), $rp, $tbw, $i.Letters, $i.BitLocker, $i.Protected)) {
+            $tipo = $i.Tipo; if ($tipo -eq 'Desconhecido') { $tipo = '?' }
+            if ($i.Bus -and $i.Bus -ne $i.Tipo -and $i.Bus -notin 'RAID', 'SATA') { $tipo = "$tipo · $($i.Bus)" }
+            $obs = @()
+            if ($i.Protected) { $obs += $i.Protected }
+            if ($i.BitLocker) { $obs += "BitLocker em $($i.BitLocker)" }
+            if ($i.Verdict -in 'Atenção', 'Crítico' -and @($i.Reasons).Count) { $obs += @($i.Reasons)[0] }
+            $temp = Show-Value $i.Temp ' °C'; if ($null -eq $i.Temp) { $temp = '' }
+            foreach ($v in @($i.Model, $tipo, (Format-Size $i.Size), (Format-HealthLabel $i), $temp, $tbw, $i.Letters, ($obs -join ' · '))) {
                 [void]$it.SubItems.Add([string]$v)
             }
             switch ($i.Verdict) {
@@ -3462,7 +3498,15 @@ $btnRepair.Add_Click({
     Start-Ops @(New-Op $i 'repair' 'repair' @('repair') $opts)
 })
 
-$btnWipe.Add_Click({
+$btnErase.Add_Click({
+    $sel = @(Get-SelectedDisks); if (-not $sel.Count) { return }
+    $lblWipeHead.Text = "TODOS OS DADOS serão apagados de:`r`n" + (($sel | ForEach-Object { "Disco $($_.Number) - $($_.Model) ($(Format-Size $_.Size))" }) -join "`r`n")
+    Set-Theme $wipeForm
+    $lblWipeHead.ForeColor = $(if ($script:IsDark) { [Drawing.Color]::FromArgb(255, 120, 110) } else { [Drawing.Color]::FromArgb(180, 30, 30) })
+    if ($wipeForm.ShowDialog($form) -eq 'OK') { Invoke-Wipe }
+})
+
+function Invoke-Wipe {
     $sel = @(Get-SelectedDisks); if (-not $sel.Count) { return }
     foreach ($i in $sel) {
         if (-not (Test-DisksHaveMedia @($i))) { return }
@@ -3510,7 +3554,7 @@ $btnWipe.Add_Click({
         $new += New-Op $i 'wipe' $method $stages $opts
     }
     Start-Ops $new
-})
+}
 
 $form.Add_FormClosing({
     param($s, $e)
@@ -3623,7 +3667,7 @@ function Complete-UpdateCheck($json) {
     }
     $lnkUpdate.Text = "⬆ Nova versão $ver disponível - clique para atualizar"
     $lnkUpdate.LinkColor = $(if ($script:IsDark) { [Drawing.Color]::FromArgb(110, 170, 255) } else { [Drawing.Color]::FromArgb(0, 90, 200) })
-    $lnkUpdate.Left = $form.ClientSize.Width - $lnkUpdate.PreferredWidth - (S 12)
+    $lnkUpdate.Left = $lblSmart.Left - $lnkUpdate.PreferredWidth - (S 16)
     $lnkUpdate.Visible = $true
     Write-Log "Nova versão do DiskTool disponível: $ver (atual: $AppVersion)."
 }
@@ -3724,6 +3768,9 @@ Remove-Item -LiteralPath `$PSCommandPath -Force -ErrorAction SilentlyContinue
     $form.Close()
 }
 
-$form.Add_Shown({ Start-UpdateCheck })
+$form.Add_Shown({
+    try { $splitHist.SplitterDistance = [int]($splitHist.ClientSize.Height * 0.62) } catch { }
+    Start-UpdateCheck
+})
 $form.ResumeLayout($false)
 [void]$form.ShowDialog()
